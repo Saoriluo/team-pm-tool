@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>晨星專案管理工具</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7f9;font-family:"Microsoft JhengHei","PingFang TC",sans-serif;color:#454650;font-size:15px}
+header{background:#011455;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header h1{margin:0;font-size:21px}header p{margin:4px 0 0;font-size:13px;opacity:.8}
+main{max-width:1180px;margin:0 auto;padding:16px}
+button,select{font:inherit}
+button{padding:7px 14px;border-radius:6px;border:1px solid #011455;background:#011455;color:#fff;cursor:pointer}
+button.g{background:#fff;color:#011455}
+select{padding:6px 8px;border:1px solid #c5d3da;border-radius:6px;background:#fff}
+.msg{border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:13px;background:#DBEAEE;color:#011455}
+.msg.bad{background:#fde8e8;color:#CC3333}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px}
+.stat{background:#fff;border-radius:10px;padding:12px 14px;box-shadow:0 2px 8px rgba(1,20,85,.08)}
+.stat b{display:block;font-size:28px;color:#011455}.stat span{font-size:13px}
+.stat.hi b{color:#CC3333}
+.board{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.col{background:#E9F3F5;border-radius:10px;padding:10px;min-height:120px}
+.col h2{font-size:16px;color:#011455;margin:2px 4px 10px;display:flex;justify-content:space-between}
+.card{background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:8px;box-shadow:0 1px 4px rgba(1,20,85,.1);border-left:5px solid #c5d3da;cursor:pointer}
+.card:hover{box-shadow:0 2px 10px rgba(1,20,85,.25)}
+.card.p-高{border-left-color:#CC3333}.card.p-中{border-left-color:#011455}.card.p-低{border-left-color:#9fb4bd}.card.p-待確認{border-left-color:#e0a800}
+.card .id{font-size:12px;opacity:.7}.card .t{color:#011455;font-weight:700;margin:2px 0 6px}
+.tags{display:flex;gap:5px;flex-wrap:wrap}
+.tag{font-size:12px;background:#DBEAEE;border-radius:20px;padding:2px 9px}
+.tag.h{background:#fde8e8;color:#CC3333}.tag.w{background:#fff3cd;color:#8a6100}
+.note{font-size:12px;color:#8a6100;margin-top:6px}
+.edit{margin-top:8px;padding-top:8px;border-top:1px dashed #c5d3da;display:flex;gap:6px;flex-wrap:wrap;align-items:center;cursor:default}
+@media(max-width:760px){.board{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>晨星專案管理工具</h1><p>海風咖啡會員系統改版　·　預計 2026-12-20 交付</p></div>
+  <button type="button" class="g" id="reload">重新整理</button>
+</header>
+<main>
+  <div class="msg" id="msg">讀取資料庫中…</div>
+  <div class="stats" id="stats"></div>
+  <div class="board" id="board"></div>
+</main>
+<script>
+(function(){
+// ===== 資料庫設定：只能放「公開金鑰」（publishable），管理用的金鑰絕對不要放在這裡 =====
+var SUPABASE_URL = 'https://xkmwepgnoxovbteuhiec.supabase.co';
+var SUPABASE_KEY = 'sb_publishable_j4WuP8l60-p_PURs83oPog_prDFKh_d';
+
+var API = SUPABASE_URL + '/rest/v1/requests';
+var STATUS = ['待處理','進行中','已完成'];
+var OWNERS = ['未指派','晴晴','柏翰','安安','達叔','芸芸'];
+var DATA = [], openId = null;
+
+function headers(extra){ var h={apikey:SUPABASE_KEY,'Content-Type':'application/json'}; for(var k in (extra||{})) h[k]=extra[k]; return h; }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+function say(text,bad){ var m=document.getElementById('msg'); m.textContent=text; m.className='msg'+(bad?' bad':''); }
+
+function load(){
+  return fetch(API+'?select=*&order=id',{headers:headers()}).then(function(r){
+    if(!r.ok) throw new Error('讀取失敗（HTTP '+r.status+'）：請檢查專案網址、公開金鑰與資料表的存取規則');
+    return r.json();
+  }).then(function(rows){ DATA=rows; });
+}
+function save(id,patch){
+  return fetch(API+'?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:headers({Prefer:'return=representation'}),body:JSON.stringify(patch)}).then(function(r){
+    if(!r.ok) return r.json().catch(function(){return {};}).then(function(e){ throw new Error('修改失敗（HTTP '+r.status+'）'+(e.message?'：'+e.message:'')); });
+    return r.json();
+  }).then(function(rows){ if(!rows.length) throw new Error('沒有資料被修改：請檢查資料表的存取規則'); });
+}
+
+function drawStats(){
+  var n=function(fn){ return DATA.filter(fn).length; };
+  var items=[
+    ['全部需求',DATA.length,''],
+    ['待處理',n(function(r){return r.status==='待處理';}),''],
+    ['進行中',n(function(r){return r.status==='進行中';}),''],
+    ['已完成',n(function(r){return r.status==='已完成';}),''],
+    ['高優先未完成',n(function(r){return r.priority==='高'&&r.status!=='已完成';}),'hi']
+  ];
+  document.getElementById('stats').innerHTML=items.map(function(i){
+    return '<div class="stat '+i[2]+'"><b>'+i[1]+'</b><span>'+i[0]+'</span></div>';
+  }).join('');
+}
+function options(list,cur){ return list.map(function(s){ return '<option'+(s===cur?' selected':'')+'>'+esc(s)+'</option>'; }).join(''); }
+function card(r){
+  var pr=r.priority||'待確認';
+  var h='<div class="card p-'+esc(pr)+'" data-id="'+esc(r.id)+'">'
+    +'<div class="id">'+esc(r.id)+'</div><div class="t">'+esc(r.title)+'</div><div class="tags">'
+    +'<span class="tag">'+esc(r.category||'待確認')+'</span>'
+    +'<span class="tag'+(pr==='高'?' h':pr==='待確認'?' w':'')+'">優先度 '+esc(pr)+'</span>'
+    +'<span class="tag'+(r.requester==='待確認'?' w':'')+'">提出 '+esc(r.requester||'待確認')+'</span>'
+    +'<span class="tag">負責 '+esc(r.owner||'未指派')+'</span>'
+    +(r.due_date?'<span class="tag">期限 '+esc(r.due_date)+'</span>':'')
+    +'</div>'
+    +(r.note?'<div class="note">'+esc(r.note)+'</div>':'');
+  if(openId===r.id){
+    h+='<div class="edit"><label>狀態 <select class="e-status">'+options(STATUS,r.status)+'</select></label>'
+      +'<label>負責人 <select class="e-owner">'+options(OWNERS,r.owner||'未指派')+'</select></label>'
+      +'<button type="button" class="e-save">儲存</button><button type="button" class="g e-cancel">取消</button></div>';
+  }
+  return h+'</div>';
+}
+function drawBoard(){
+  var b=document.getElementById('board');
+  b.innerHTML=STATUS.map(function(s){
+    var g=DATA.filter(function(r){return r.status===s;});
+    return '<div class="col" data-status="'+s+'"><h2><span>'+s+'</span><span>'+g.length+'</span></h2>'+g.map(card).join('')+'</div>';
+  }).join('');
+  var other=DATA.filter(function(r){return STATUS.indexOf(r.status)<0;});
+  if(other.length) say('有 '+other.length+' 筆狀態不是三欄之一，沒有顯示在看板上：'+other.map(function(r){return r.id;}).join('、'),true);
+}
+function draw(){ drawStats(); drawBoard(); }
+
+document.getElementById('board').addEventListener('click',function(ev){
+  var el=ev.target.closest('.card'); if(!el) return;
+  var id=el.dataset.id;
+  if(ev.target.closest('.edit')){
+    if(ev.target.classList.contains('e-cancel')){ openId=null; draw(); }
+    if(ev.target.classList.contains('e-save')){
+      var patch={status:el.querySelector('.e-status').value,owner:el.querySelector('.e-owner').value};
+      openId=null; say('儲存中…');
+      save(id,patch).then(load).then(function(){ draw(); say('已儲存 '+id+'。全團隊看到的是同一份資料。'); })
+        .catch(function(e){ draw(); say(e.message,true); });
+    }
+    return;
+  }
+  openId=(openId===id)?null:id; draw();
+});
+
+function refresh(){
+  say('讀取資料庫中…');
+  load().then(function(){ draw(); say('已連接資料庫，共 '+DATA.length+' 筆。點卡片可修改狀態與負責人。'); })
+    .catch(function(e){ say(e.message,true); });
+}
+document.getElementById('reload').onclick=refresh;
+refresh();
+})();
+</script>
+</body>
+</html>
